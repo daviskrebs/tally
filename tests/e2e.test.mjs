@@ -246,3 +246,33 @@ test('a new event runs on its own entries, categories, and criteria', async () =
   assert.equal(await judge.evaluate(() => getComputedStyle(document.getElementById('event-ended')).display), 'block');
   noErrors(host, judge);
 });
+
+test('photos: lists use a small thumbnail, and saving before a photo loads keeps it', async () => {
+  const p = await phone('Robin');
+  await startBellevue(p);
+  await p.evaluate(() => { openStreet('Greycourt Avenue'); openSheet('1301'); });
+  await p.click('[data-cat="tree"]');
+  // A large "camera" photo, handed to the same code a real photo pick goes through.
+  await p.evaluate(() => new Promise(res => {
+    const c = document.createElement('canvas'); c.width = 3000; c.height = 2000;
+    const g = c.getContext('2d'); for (let i = 0; i < 4000; i++) { g.fillStyle = `hsl(${i % 360},80%,50%)`; g.fillRect(Math.random() * 3000, Math.random() * 2000, 40, 40); }
+    c.toBlob(b => { handlePhoto(new File([b], 'house.jpg', { type: 'image/jpeg' })); res(); }, 'image/jpeg', 0.9);
+  }));
+  await p.waitForFunction(() => !!sheet.photo && !!sheet.thumb, null, { timeout: 10000 });
+  await p.click('[data-key="curb"] [data-star="4"]'); await p.click('[data-key="overall"] [data-star="4"]');
+  await p.click('[data-action="save-next"]'); await sleep(1200);
+  const v = await p.evaluate(() => myVote('1301 Greycourt Avenue'));
+  assert.equal(v.hasPhoto, true);
+  assert.ok(v.thumb && v.thumb.length < 30000, `thumbnail is small (${v.thumb && v.thumb.length} chars)`);
+  // Lists render the thumbnail directly instead of fetching the full photo.
+  await p.click('[data-tab="my-votes"]'); await sleep(300);
+  const img = await p.evaluate(() => { const i = document.querySelector('#my-votes-list img.thumb'); return { src: (i.getAttribute('src') || '').slice(0, 15), lazy: i.hasAttribute('data-photo-id') }; });
+  assert.deepEqual(img, { src: 'data:image/jpeg', lazy: false });
+  // Reopen the vote while its photo is still downloading (stuck), change a score, save: the photo must survive.
+  await p.evaluate(() => { window._realPhoto = Cloud.photo; Cloud.photo = () => new Promise(() => {}); closeSheet(); openStreet('Greycourt Avenue'); openSheet('1301'); });
+  await p.click('[data-key="curb"] [data-star="5"]');
+  await p.click('[data-action="save-next"]'); await sleep(1200);
+  const after = await p.evaluate(async () => { const v = myVote('1301 Greycourt Avenue'); Cloud.photo = window._realPhoto; return { hasPhoto: v.hasPhoto, curb: v.scores.curb, thumb: !!v.thumb, photo: !!(await Cloud.photo(v.id)) }; });
+  assert.deepEqual(after, { hasPhoto: true, curb: 5, thumb: true, photo: true });
+  noErrors(p);
+});

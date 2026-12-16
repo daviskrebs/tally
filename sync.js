@@ -112,11 +112,13 @@
   }
 
   // ---- Votes and photos ----
-  Cloud.putVote = async (vote, photo) => {
+  // keepPhoto: the saved photo hasn't finished downloading, so leave it exactly as it is.
+  Cloud.putVote = async (vote, photo, keepPhoto) => {
     const id = Cloud.voteId(vote.address);
-    const data = { ...vote, judgeId: Cloud.uid, hasPhoto: !!photo, updatedAt: F.serverTimestamp() };
+    const data = { ...vote, judgeId: Cloud.uid, hasPhoto: !!photo || !!keepPhoto, updatedAt: F.serverTimestamp() };
     delete data.photo;
     upsertLocal({ id, ...data });
+    if (keepPhoto) { F.setDoc(ref('votes', id), data).catch(err => { console.error(err); emit('error'); }); return; }
     if (photo) photoCache.set(id, photo);
     else photoCache.delete(id);
     // Not awaited: with the offline cache, writes apply locally at once and sync when online.

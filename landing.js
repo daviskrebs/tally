@@ -49,7 +49,12 @@ async function openEvent(id) {
   } else if (Cloud.enabled) {
     ev = await Cloud.getEvent(id).catch(() => null);
   }
-  if (!ev) { showHome(); toast('No event with code ' + id); return; }
+  if (!ev) {
+    // A saved event that no longer exists (e.g. test data deleted): forget it so "Continue" doesn't point at it.
+    if ((store.get('tally_recent_event', null) || {}).id === id) localStorage.removeItem('tally_recent_event');
+    if (store.get('tally_current_event', null) === id) localStorage.removeItem('tally_current_event');
+    showHome(); toast('No event with code ' + id); return;
+  }
   ev = withTemplate(ev);
   window.TALLY_EVENT = ev;
   store.set('tally_current_event', id);

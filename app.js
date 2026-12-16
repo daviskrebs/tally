@@ -17,8 +17,8 @@ const numSort=(a,b)=>parseInt(a,10)-parseInt(b,10)||String(a).localeCompare(Stri
 const CLOUD=Cloud.enabled;
 const getVotes=()=>CLOUD?Cloud.votes:store.get(K('votes'),[]);
 // Save or remove this judge's vote. Cloud mode keeps photos in their own documents.
-function writeVote(vote,photo){
-  if(CLOUD){Cloud.putVote(vote,photo);return true;}
+function writeVote(vote,photo,keepPhoto){
+  if(CLOUD){Cloud.putVote(vote,photo,keepPhoto);return true;}
   const votes=getVotes();const i=votes.findIndex(v=>v.address===vote.address&&v.judgeId===judgeId);
   vote.photo=photo||null;
   if(i>=0)votes[i]=vote;else votes.push(vote);
@@ -30,8 +30,10 @@ function deleteVote(address){
 }
 function myVote(address){return getVotes().find(v=>v.address===address&&v.judgeId===judgeId);}
 // Photo markup; cloud photos load after render (see fillPhotos).
+// Lists show the small thumbnail saved with the vote; the full photo loads only in the viewer.
 function thumb(v){
   const view=v?` data-view-house="${esc(v.address)}"`:'';
+  if(v&&v.thumb&&(v.photo||v.hasPhoto))return `<img class="thumb" src="${v.thumb}"${view} alt="">`;
   if(v&&v.photo)return `<img class="thumb" src="${v.photo}"${view} alt="">`;
   if(v&&v.hasPhoto&&CLOUD)return `<img class="thumb" data-photo-id="${esc(v.id)}"${view} alt="">`;
   return `<div class="thumb">${ICON}</div>`;
@@ -179,8 +181,12 @@ function openSheet(num,presetCat){
   const existing=myVote(a);
   sheet={num,street:currentStreet,cat:existing?existing.category:(presetCat||null),
     scores:existing&&existing.scores?{...existing.scores}:{},
-    photo:existing?existing.photo||null:null,dirty:false,open:true};
-  if(existing&&existing.hasPhoto&&CLOUD)Cloud.photo(existing.id).then(p=>{if(sheet.open&&sheet.num===num&&!sheet.photo)setPhoto(p);});
+    photo:existing?existing.photo||null:null,thumb:existing?existing.thumb||null:null,dirty:false,open:true};
+  // A saved photo downloads in the background. Until it arrives, saving leaves the photo as it is.
+  if(existing&&existing.hasPhoto&&CLOUD&&!existing.photo){
+    sheet.photoPending=true;
+    Cloud.photo(existing.id).then(p=>{if(sheet.open&&sheet.num===num&&sheet.photoPending){sheet.photoPending=false;setPhoto(p);}});
+  }
   $('sheet-addr').textContent=a;
   $('sheet-back').innerHTML='&#8249; Back to '+esc(currentStreet);
   const callNow=CLOUD&&Cloud.session&&Cloud.session.current;
@@ -220,8 +226,9 @@ function renderSheet(){
     <div class="score-label">${esc(c.label)}${c.cats?` <span class="pill">${esc(c.cats.map(k=>CATS[k]).join(', '))} only</span>`:''}</div>
     ${c.desc?`<div class="score-desc">${esc(c.desc)}</div>`:''}<div class="stars" data-key="${esc(c.key)}">${stars(c.key)}</div></div>`).join('');
 }
-function setPhoto(src){
+function setPhoto(src,thumbSrc){
   sheet.photo=src||null;
+  if(!src&&!sheet.photoPending)sheet.thumb=null;else if(thumbSrc)sheet.thumb=thumbSrc;
   $('photo-preview').style.display=src?'':'none';$('photo-zone').style.display=src?'none':'';
   if(src)$('photo-img').src=src;else $('photo-input').value='';
 }
@@ -239,11 +246,18 @@ function shrinkPhoto(img){
   }
   return out;
 }
+// A ~200px thumbnail (a few KB) saved with the vote, so lists don't download full photos.
+function makeThumb(img){
+  const scale=Math.min(1,200/Math.max(img.width,img.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
+  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL('image/jpeg',0.6);
+}
 function handlePhoto(file){
   if(!file)return;
   const img=new Image();
   img.onload=()=>{
-    URL.revokeObjectURL(img.src);setPhoto(shrinkPhoto(img));sheet.dirty=true;
+    URL.revokeObjectURL(img.src);sheet.photoPending=false;setPhoto(shrinkPhoto(img),makeThumb(img));sheet.dirty=true;
   };
   img.src=URL.createObjectURL(file);
 }
@@ -285,11 +299,12 @@ function saveVote(){
   const scores=Object.fromEntries(crit.map(c=>[c.key,s[c.key]]));
   const total=Math.round(crit.reduce((t,c)=>t+s[c.key],0)/crit.length*10)/10;
   const vote={judgeId,judgeName:store.get('tally_judge_name','')||null,timestamp:new Date().toISOString(),address:a,street:currentStreet,houseNum:String(sheet.num),
-    category:cat,categoryName:CATS[cat],scores,notes:$('notes-input').value.trim(),total};
+    category:cat,categoryName:CATS[cat],scores,notes:$('notes-input').value.trim(),total,
+    thumb:sheet.photo||sheet.photoPending?sheet.thumb||null:null};
   // Official only when the host has this house open; tagged so the rules and standings can check it.
   const called=calledHere();
   vote.sessionCode=called?Cloud.sessionCode:null;vote.callId=called?called.callId:null;
-  if(!writeVote(vote,sheet.photo))return;
+  if(!writeVote(vote,sheet.photo,sheet.photoPending))return;
   const skips=getSkips();if(skips[a]){delete skips[a];store.set(K('skips'),skips);}
   afterVote('Saved '+a);
 }
@@ -725,7 +740,7 @@ document.addEventListener('click',e=>{
   ({
     back:()=>showScreen('streets'),'add-house':addHouse,'finish-street':finishStreet,'share-street':shareStreet,
     'close-sheet':closeSheet,'save-next':saveVote,'skip-house':skipHouse,'clear-house':clearHouse,
-    'remove-photo':()=>{setPhoto(null);sheet.dirty=true;},export:exportCSV,'clear-all':clearAll,
+    'remove-photo':()=>{sheet.photoPending=false;setPhoto(null);sheet.dirty=true;},export:exportCSV,'clear-all':clearAll,
     'start-session':startSession,'join-session':()=>joinSession(),invite,'leave-session':leaveSession,
     'call-house':()=>{if(!Cloud.session.current&&sheet.cat)Cloud.callHouse(sheet.street,sheet.num,sheet.cat);},
     'close-voting':closeVoting,'cancel-house':cancelHouse,

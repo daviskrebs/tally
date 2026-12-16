@@ -60,11 +60,15 @@
   const newCode = n => Array.from({ length: n }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
   const eventRef = id => F.doc(db, 'events', id);
   // Create an event from a definition (see templates.js for the shape). Returns its code.
-  Cloud.createEvent = async def => {
+  // wanted: an optional code the organizer chose (e.g. "DAVID"); otherwise a random one.
+  Cloud.createEvent = async (def, wanted) => {
     await Cloud.ready;
     for (let tries = 0; tries < 5; tries++) {
-      const code = newCode(6);
-      if ((await F.getDoc(eventRef(code))).exists()) continue;
+      const code = wanted || newCode(6);
+      if ((await F.getDoc(eventRef(code))).exists()) {
+        if (wanted) throw new Error(`The code ${wanted} is already taken. Pick another, or leave it blank.`);
+        continue;
+      }
       await F.setDoc(eventRef(code), {
         ...def, status: 'active', createdBy: Cloud.uid, createdAt: F.serverTimestamp(), year: new Date().getFullYear(),
         categoryKeys: def.categories.map(c => c.key), criteriaKeys: def.criteria.map(c => c.key),

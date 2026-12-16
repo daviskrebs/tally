@@ -80,6 +80,9 @@ function showHome() {
 function when(ms) { return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' }); }
 function renderHome() {
   homeView = 'main';
+  // Keep anything typed (event code boxes) when the list refreshes in the background.
+  const typed = {}; let focused = document.activeElement && document.activeElement.id;
+  document.querySelectorAll('#home-content input').forEach(i => { if (i.id) typed[i.id] = i.value; });
   const recent = store.get('tally_recent_event', null);
   const events = liveEvents || [];
   const presets = Object.values(TEMPLATES);
@@ -100,23 +103,33 @@ function renderHome() {
       ${presets.map(t => `<div class="preset"><b>${esc(t.name)}</b>
         <div class="muted" style="margin:4px 0 2px">${esc(t.blurb || '')}</div>
         <div class="muted" style="font-size:12px">${esc([t.place, t.count ? t.count.toLocaleString() + ' ' + t.nouns.entries : '', t.categories.length + ' categories'].filter(Boolean).join(' · '))}</div>
+        ${Cloud.enabled ? `<input type="text" id="code-${esc(t.key)}" class="custom-code" placeholder="Event code (optional), e.g. ${esc(t.key.toUpperCase())}" maxlength="12" autocomplete="off" autocapitalize="characters">` : ''}
         <button class="btn btn-gold" data-start="${esc(t.key)}">Start ${esc(t.name)}</button></div>`).join('')}
     </div>` +
     (Cloud.enabled ? `<div class="card"><div class="card-title">Create a new event</div>
       <p class="muted">Any judged competition: a chili cook-off, a science fair, a talent show. Add your entries, categories, and what judges score.</p>
       <button class="btn btn-secondary" data-home="create">Create an event</button></div>` : '');
+  for (const id in typed) { const i = $(id); if (i) i.value = typed[id]; }
+  if (focused && $(focused)) $(focused).focus();
+}
+// An organizer-chosen event code: 4 to 12 letters or digits, case doesn't matter. '' means pick one at random.
+function wantedCode(inputId) {
+  const el = $(inputId); const v = el ? el.value.trim().toUpperCase() : '';
+  if (v && !/^[A-Z0-9]{4,12}$/.test(v)) { toast('Event codes are 4 to 12 letters or numbers'); return null; }
+  return v;
 }
 async function startPreset(key) {
   const t = TEMPLATES[key]; if (!t) return;
   if (!Cloud.enabled) { openEvent(LOCAL_PREFIX + key.toUpperCase()); return; }
+  const code = wantedCode('code-' + key); if (code === null) return;
   const same = (liveEvents || []).filter(e => e.template === key);
   if (same.length && !confirm(`${same[0].createdByName || 'Someone'} already started ${t.name} (code ${same[0].id}). Start a separate one anyway?\n\nTo judge with them, tap Join instead.`)) return;
   const name = askName(); if (!name) return;
   try {
     const { key: template, name: evName, place, layout, theme, nouns, categories, criteria, minJudges, allowAdd, blurb } = t;
-    const id = await Cloud.createEvent({ template, name: evName, place, layout, theme, nouns, categories, criteria, minJudges, allowAdd, blurb, createdByName: name });
+    const id = await Cloud.createEvent({ template, name: evName, place, layout, theme, nouns, categories, criteria, minJudges, allowAdd, blurb, createdByName: name }, code);
     openEvent(id);
-  } catch (e) { toast('Could not start the event. Try again.'); }
+  } catch (e) { toast(/taken/.test(e.message) ? e.message : 'Could not start the event. Try again.'); }
 }
 
 // ---------- Create an event ----------
@@ -156,6 +169,8 @@ function showCreate() {
       <textarea id="f-crit" rows="3" placeholder="Taste - flavor and balance\nPresentation">Overall - your overall impression</textarea>
       <div class="form-hint">One per line, with an optional description after a dash.</div></div>
     <div class="form-row"><label for="f-min">Judges needed before an entry places</label><input type="number" id="f-min" value="3" min="1" max="50"></div>
+    <div class="form-row"><label for="f-code">Event code (optional)</label><input type="text" id="f-code" placeholder="CHILI" maxlength="12" autocomplete="off" autocapitalize="characters">
+      <div class="form-hint">4 to 12 letters or numbers. Judges type it to join. Leave blank for a random one.</div></div>
     <button class="btn btn-primary" data-home="create-submit">Create event</button>
     <button class="btn btn-ghost" data-home="cancel">Cancel</button></div>`;
   $('f-name').focus();
@@ -171,15 +186,16 @@ async function createSubmit() {
   if (!sections.length) return toast('Add at least one entry');
   if (!categories.length) return toast('Add at least one category');
   if (!criteria.length) return toast('Add at least one thing to score');
+  const code = wantedCode('f-code'); if (code === null) return;
   const judge = askName(); if (!judge) return;
   try {
     const id = await Cloud.createEvent({
       template: null, name, place: place || null, layout: 'list', theme: null,
       nouns: { entry: 'entry', entries: 'entries', section: 'section', sections: 'sections', skip: 'Skip' },
       categories, criteria, minJudges, allowAdd: false, sections, createdByName: judge,
-    });
+    }, code);
     openEvent(id);
-  } catch (e) { toast('Could not create the event. Try again.'); }
+  } catch (e) { toast(/taken/.test(e.message) ? e.message : 'Could not create the event. Try again.'); }
 }
 
 document.addEventListener('click', e => {

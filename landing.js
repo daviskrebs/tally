@@ -80,6 +80,9 @@ function showHome() {
 function when(ms) { return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' }); }
 function renderHome() {
   homeView = 'main';
+  // Keep anything typed (event code boxes) when the list refreshes in the background.
+  const typed = {}; let focused = document.activeElement && document.activeElement.id;
+  document.querySelectorAll('#home-content input').forEach(i => { if (i.id) typed[i.id] = i.value; });
   const recent = store.get('tally_recent_event', null);
   const events = liveEvents || [];
   const presets = Object.values(TEMPLATES);
@@ -106,6 +109,8 @@ function renderHome() {
     (Cloud.enabled ? `<div class="card"><div class="card-title">Create a new event</div>
       <p class="muted">Any judged competition: a chili cook-off, a science fair, a talent show. Add your entries, categories, and what judges score.</p>
       <button class="btn btn-secondary" data-home="create">Create an event</button></div>` : '');
+  for (const id in typed) { const i = $(id); if (i) i.value = typed[id]; }
+  if (focused && $(focused)) $(focused).focus();
 }
 // An organizer-chosen event code: 4 to 12 letters or digits, case doesn't matter. '' means pick one at random.
 function wantedCode(inputId) {

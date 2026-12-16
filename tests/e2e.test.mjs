@@ -276,3 +276,29 @@ test('photos: lists use a small thumbnail, and saving before a photo loads keeps
   assert.deepEqual(after, { hasPhoto: true, curb: 5, thumb: true, photo: true });
   noErrors(p);
 });
+
+test('an organizer can choose the event code; a taken code is refused', async () => {
+  const host = await phone('Davis');
+  await host.fill('#code-bellevue', 'david');
+  await host.click('[data-start="bellevue"]');
+  await appLoaded(host);
+  assert.equal(await host.evaluate(() => Cloud.eventId), 'DAVID');
+  // Someone else asking for the same code is turned away, and stays on the landing page.
+  const other = await phone('Kim');
+  await other.evaluate(() => { window.confirm = () => true; });
+  await other.fill('#code-bellevue', 'DAVID');
+  await other.click('[data-start="bellevue"]'); await sleep(1500);
+  assert.ok(other.toasts.some(t => /DAVID is already taken/.test(t)), 'taken-code message');
+  assert.equal(await other.evaluate(() => !!window.TALLY_EVENT), false);
+  // Judges join by typing the code in any case.
+  await other.fill('#event-code', 'david');
+  await other.click('[data-home="join-code"]');
+  await appLoaded(other);
+  assert.equal(await other.evaluate(() => Cloud.eventId), 'DAVID');
+  // A badly formed code is caught before anything is created.
+  const third = await phone('Lee');
+  await third.fill('#code-bellevue', 'da');
+  await third.click('[data-start="bellevue"]'); await sleep(500);
+  assert.ok(third.toasts.some(t => /4 to 12 letters or numbers/.test(t)));
+  noErrors(host, other, third);
+});

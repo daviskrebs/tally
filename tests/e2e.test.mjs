@@ -302,3 +302,22 @@ test('an organizer can choose the event code; a taken code is refused', async ()
   assert.ok(third.toasts.some(t => /4 to 12 letters or numbers/.test(t)));
   noErrors(host, other, third);
 });
+
+test("suggested houses are marked and preselect their category, which the host can change", async () => {
+  const host = await phone('Davis');
+  await startBellevue(host);
+  assert.match(await text(host, '[data-street="Bellevue Avenue"]'), /2 suggested/);
+  await host.click('[data-action="start-session"]'); await host.waitForFunction(() => Cloud.sessionCode);
+  await host.evaluate(() => openStreet('Bellevue Avenue'));
+  assert.match(await text(host, '[data-house="1507"]'), /Suggested/);
+  assert.doesNotMatch(await text(host, '[data-house="1509"]'), /Suggested/);
+  await host.click('[data-house="1507"]'); await sleep(300);
+  assert.equal(await host.evaluate(() => sheet.cat), 'doors');
+  assert.match(await text(host, '#host-panel'), /Open voting: Best Doors in Bellevue/);
+  assert.match(await text(host, '#cat-chips'), /Suggested: Best Doors in Bellevue/);
+  await host.click('[data-cat="tree"]');                       // not forced
+  assert.match(await text(host, '#host-panel'), /Open voting: Oh, Christmas Tree/);
+  await host.evaluate(() => { closeSheet(); openSheet('1509'); }); await sleep(200);
+  assert.equal(await host.evaluate(() => sheet.cat), null, 'unlisted houses start with no category');
+  noErrors(host);
+});

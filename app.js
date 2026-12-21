@@ -8,6 +8,7 @@ const CRITERIA=EVENT.criteria;
 const STREETS=EVENT.sections;                       // sections: streets for Bellevue
 const DATA=Object.fromEntries(STREETS.map(s=>[s.name,s.entries||[]]));
 const STREET_LAYOUT=EVENT.layout==='streets';       // house numbers by block and side
+const SUGGEST=EVENT.suggested||{};                 // entry label -> suggested category key
 const N=Object.assign({entry:'entry',entries:'entries',section:'section',sections:'sections',skip:'Skip'},EVENT.nouns||{});
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const an=w=>/^[aeiou]/i.test(w)?'an':'a';
@@ -94,7 +95,9 @@ function renderStreets(){
     const p=streetProgress(s.name,votes,skips);
     tot+=p.total;done+=p.done;scored+=p.scored;
     const complete=p.total>0&&p.done===p.total;if(complete)streetsDone++;
-    const meta=p.total?`${p.scored} scored &middot; ${p.done}/${p.total} ${N.entries} reviewed`:STREET_LAYOUT?'No address list yet':`No ${N.entries}`;
+    const sug=housesOn(s.name).all.filter(n=>SUGGEST[addrOf(n,s.name)]).length;
+    const meta=(p.total?`${p.scored} scored &middot; ${p.done}/${p.total} ${N.entries} reviewed`:STREET_LAYOUT?'No address list yet':`No ${N.entries}`)
+      +(sug?` &middot; <span class="sug">${sug} suggested</span>`:'');
     return `<button class="street-row" data-street="${esc(s.name)}">${ring(p.total?p.done/p.total:0,complete)}
       <div style="flex:1;min-width:0"><div class="street-name">${esc(s.name)}</div><div class="street-meta">${meta}</div></div><span class="chev">&#8250;</span></button>`;
   };
@@ -130,7 +133,8 @@ function renderStreet(){
   $('street-nodata').style.display=listed.length||!STREET_LAYOUT?'none':'block';
   const chip=n=>{
     const s=houseState(n,street,votes,skips);
-    const label=s.state==='scored'?'&#11088; '+s.vote.total:s.state==='skipped'?'skip':'';
+    const sug=SUGGEST[addrOf(n,street)];
+    const label=s.state==='scored'?'&#11088; '+s.vote.total:s.state==='skipped'?'skip':sug?'<span class="sug">Suggested</span>':'';
     return `<button class="house ${s.state}${extra.includes(n)?' extra':''}" data-house="${esc(n)}"><span>${esc(n)}</span><span class="st">${label}</span></button>`;
   };
   if(!STREET_LAYOUT){
@@ -179,7 +183,8 @@ function pruneScores(){for(const c of CRITERIA)if(!applies(c))delete sheet.score
 function openSheet(num,presetCat){
   const a=addrOf(num,currentStreet);
   const existing=myVote(a);
-  sheet={num,street:currentStreet,cat:existing?existing.category:(presetCat||null),
+  const suggestedCat=!existing&&!presetCat&&CATS[SUGGEST[a]]?SUGGEST[a]:null;
+  sheet={num,street:currentStreet,cat:existing?existing.category:(presetCat||suggestedCat),suggestedCat,
     scores:existing&&existing.scores?{...existing.scores}:{},
     photo:existing?existing.photo||null:null,thumb:existing?existing.thumb||null:null,dirty:false,open:true};
   // A saved photo downloads in the background. Until it arrives, saving leaves the photo as it is.
@@ -220,7 +225,8 @@ function renderSheet(){
   if(lock&&sheet.cat!==lock){sheet.cat=lock;pruneScores();}
   $('cat-chips').innerHTML=lock
     ?`<button class="chip on" disabled>${esc(CATS[lock])}</button><span class="muted" style="align-self:center;font-size:12px">${ro?'Locked':'Set by the host'}</span>`
-    :CATS_LIST.map(c=>`<button class="chip${sheet.cat===c.key?' on':''}" data-cat="${c.key}">${esc(c.label)}</button>`).join('');
+    :CATS_LIST.map(c=>`<button class="chip${sheet.cat===c.key?' on':''}" data-cat="${c.key}">${esc(c.label)}</button>`).join('')
+      +(sheet.suggestedCat?`<div class="muted" style="width:100%;font-size:12px">Suggested: ${esc(CATS[sheet.suggestedCat])}. Tap another to change it.</div>`:'');
   const stars=k=>[1,2,3,4,5].map(i=>`<button class="star${(sheet.scores[k]||0)>=i?' on':''}" data-star="${i}"${ro?' disabled':''} aria-label="${i} star">&#9733;</button>`).join('');
   $('criteria').innerHTML=CRITERIA.filter(applies).map(c=>`<div class="score-group">
     <div class="score-label">${esc(c.label)}${c.cats?` <span class="pill">${esc(c.cats.map(k=>CATS[k]).join(', '))} only</span>`:''}</div>
